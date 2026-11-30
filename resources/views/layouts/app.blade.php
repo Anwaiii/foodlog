@@ -1,3 +1,13 @@
+{{--
+  ============================================================================
+  全画面共通ベースレイアウト（layouts/app.blade.php）
+  ============================================================================
+  - 共通パーツ（partials/header + partials/footer）を 1 箇所で読み込み、全画面の統一感を維持。
+  - SetLocale ミドルウェアが設定した現在ロケールに応じて <html lang> を出力し、
+    英語モード時のみ lang/en.json を window.I18N としてフロント JS へ供給する。
+  - テーマ（light / dark）は画面チラつき（FOUC）を防ぐため <head> 内で即時適用。
+  - グローバル関数 window.t(key)（翻訳）および window.showToast(msg, type)（通知）を提供。
+--}}
 @php
   $currentLocale = app()->getLocale();
   $i18nDict = [];

@@ -12,8 +12,16 @@ use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\View\View;
 
+/**
+ * 会員プロフィール＆公開レビュー履歴コントローラ。
+ * - SCR-06  (/member)          : ログイン中会員の情報確認（要認証）
+ * - SCR-06b (/member/edit)     : プロフィール・アバター画像編集（要認証）
+ * - SCR-07  (/member/password) : パスワード変更（要認証）
+ * - SCR-12  (/users/{id})      : 公開ユーザーレビュー履歴（未ログインでも閲覧可・PII非表示）
+ */
 class MemberController extends Controller
 {
+    /** SCR-06: 会員情報確認画面 */
     public function show(): View
     {
         return view('member.show', [
@@ -21,6 +29,7 @@ class MemberController extends Controller
         ]);
     }
 
+    /** SCR-06b: 会員情報・アバター編集画面 */
     public function editProfile(): View
     {
         return view('member.edit', [
@@ -28,6 +37,12 @@ class MemberController extends Controller
         ]);
     }
 
+    /**
+     * SCR-06b: 会員情報・アバター更新処理。
+     * - メールアドレスは自分自身（ignore($member->id)）を除いて UNIQUE チェック。
+     * - ニックネーム変更時は reviews.member_id による結合表示のため過去レビューにも即時反映。
+     * - アバター画像は ImageOptimizer で 320×320 の正方形に自動トリミング＆圧縮保存。
+     */
     public function updateProfile(Request $request): RedirectResponse
     {
         /** @var Member $member */
@@ -78,6 +93,7 @@ class MemberController extends Controller
         return redirect('/foodlog/member')->with('status', __('会員情報を更新しました。'));
     }
 
+    /** SCR-07: パスワード変更画面 */
     public function editPassword(): View
     {
         return view('member.password', [
@@ -85,6 +101,7 @@ class MemberController extends Controller
         ]);
     }
 
+    /** SCR-07: 現在のパスワード照合後に新パスワードへ更新 */
     public function updatePassword(Request $request): RedirectResponse
     {
         $request->validate([
@@ -112,6 +129,11 @@ class MemberController extends Controller
         return back()->with('status', 'パスワードを変更しました。');
     }
 
+    /**
+     * SCR-12: ユーザー別公開レビュー履歴画面（/foodlog/users/{id}）。
+     * 【プライバシー保護】氏名・カナ・メールアドレス・member_code 等の個人情報は一切渡さず、
+     * ニックネーム・アバター・投稿統計・レビュー一覧のみをビューへ渡す。
+     */
     public function publicProfile(int $id): View
     {
         $target = Member::where('id', $id)

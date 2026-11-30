@@ -9,6 +9,15 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 
+/**
+ * レビュー CRUD API コントローラ（/foodlog/api/reviews.php）。
+ *
+ * 【権限ルール（フロント表示制御＋API 側での二重検証）】
+ * - GET    : 全員閲覧可（投稿者ニックネーム・アバター・役に立った件数＆押下済みフラグ付与）
+ * - POST   : ログイン必須（member_id は必ず Auth::id() を使用し、リクエスト改ざんを防止）
+ * - UPDATE : 投稿者本人のみ（管理者であっても他人のレビュー内容は改変不可）
+ * - DELETE : 投稿者本人 または 管理者（不適切投稿のモデレーション削除を許可）
+ */
 class ReviewController extends Controller
 {
     private string $uploadDir;
@@ -19,6 +28,7 @@ class ReviewController extends Controller
         $this->uploadDir = public_path('assets/images/');
     }
 
+    /** 指定店舗（restaurant_id）の全レビューを新しい順で返却 */
     public function index(Request $request): JsonResponse
     {
         $restaurantId = $request->query('restaurant_id');
@@ -49,6 +59,7 @@ class ReviewController extends Controller
         return response()->json($reviews);
     }
 
+    /** レビュー新規投稿（要ログイン・未来日禁止・画像最大1200px自動圧縮） */
     public function store(Request $request): JsonResponse
     {
         if (!Auth::check()) {
@@ -85,6 +96,7 @@ class ReviewController extends Controller
         return response()->json($data);
     }
 
+    /** レビュー編集（投稿者本人のみ許可・画像未選択なら既存画像を維持） */
     public function update(Request $request, int $id): JsonResponse
     {
         if (!Auth::check()) {
@@ -128,6 +140,7 @@ class ReviewController extends Controller
         return response()->json($review);
     }
 
+    /** レビュー削除（投稿者本人または管理者のみ許可） */
     public function destroy(int $id): JsonResponse
     {
         if (!Auth::check()) {

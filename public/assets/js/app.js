@@ -1,3 +1,20 @@
+/**
+ * ============================================================================
+ * SCR-01 ホーム画面（レストラン一覧・横断検索・フィルタ・ページング・店舗追加/削除）
+ * ============================================================================
+ * 【データ取得】
+ * - 起動時に /foodlog/api/restaurants.php を 1 回だけ fetch し、
+ *   全30店舗＋review_search_text（レビュー本文の検索用集約テキスト）をメモリに保持。
+ * - 以降の検索・カテゴリ/エリア/予算帯/評価/お気に入りフィルタ・並び替え・ページ切替は
+ *   すべてクライアント側で即座に再描画する（レスポンス遅延ゼロ）。
+ *
+ * 【セキュリティ方針】
+ * - 全 DOM 要素は document.createElement + textContent のみで構築（XSS 対策）。
+ * - POST / DELETE 系リクエストには meta[name="csrf-token"] の X-CSRF-TOKEN を付与。
+ * - 翻訳関数 window.t は layouts/app.blade.php で定義済みのため直接参照する。
+ */
+
+// 画像未設定時にカード背景として循環使用するグラデーション定義
 const GRADIENTS = [
   'linear-gradient(135deg, #1a0533 0%, #3d1a6e 100%)',
   'linear-gradient(135deg, #1a0a00 0%, #7a3200 100%)',
@@ -5,9 +22,11 @@ const GRADIENTS = [
   'linear-gradient(135deg, #0d1a00 0%, #3a5e00 100%)',
 ];
 
+/** 1ページあたりの表示店舗数（PC で 5列 × 2行 = 10枚） */
 const RESTAURANTS_PER_PAGE = 10;
 let allRestaurants = [];
 let homeCurrentPage = 1;
+/** 現在の検索・絞り込み・並び替え条件を一元管理する状態オブジェクト */
 const homeFilters = {
   query: '',
   category: 'all',
@@ -18,25 +37,30 @@ const homeFilters = {
   favOnly: false,
 };
 
+/** 画面右下のトースト通知を表示（layouts/app.blade.php の window.showToast を呼び出し） */
 function notify(msg, type = 'info') {
   if (typeof window.showToast === 'function') {
     window.showToast(msg, type);
   }
 }
 
+// layouts/app.blade.php が未読み込みの場合の安全フォールバック（既存の window.t は上書きしない）
 if (typeof window.t !== 'function') {
   window.t = k => k;
 }
 
+/** 現在の表示言語が英語かどうかを判定 */
 function isEn() {
   return window.LOCALE === 'en';
 }
 
+/** CSRF トークン＆JSON 応答ヘッダを生成（全更新系 fetch で必須） */
 function csrfHeaders() {
   const token = document.querySelector('meta[name="csrf-token"]')?.getAttribute('content') || '';
   return { 'X-CSRF-TOKEN': token, 'Accept': 'application/json' };
 }
 
+/** XSS 安全な DOM 要素生成ヘルパー（必ず textContent でテキストを設定） */
 function el(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
@@ -44,6 +68,7 @@ function el(tag, className, text) {
   return node;
 }
 
+/** 全レストラン一覧を単一リクエストで取得する（N+1 HTTP 通信なし） */
 async function loadRestaurants() {
   const res = await fetch('/foodlog/api/restaurants.php');
   allRestaurants = await res.json();

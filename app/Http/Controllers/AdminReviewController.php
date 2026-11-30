@@ -8,8 +8,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
+/**
+ * 管理者専用：全店舗レビュー監視・モデレーションコントローラ（SCR-15 /foodlog/admin/reviews）。
+ * 複数店舗にまたがるレビューをキーワード・星評価で横断検索し、不適切投稿を1クリック削除できる。
+ */
 class AdminReviewController extends Controller
 {
+    /** 管理者認可ガード（非管理者は 403） */
     private function ensureAdmin(): void
     {
         if (!Auth::check() || !Auth::user()->isAdmin()) {
@@ -17,6 +22,7 @@ class AdminReviewController extends Controller
         }
     }
 
+    /** SCR-15: 全レビュー一覧（20件/頁・検索条件をページングURLへ引き継ぎ） */
     public function index(Request $request): View
     {
         $this->ensureAdmin();
@@ -54,6 +60,7 @@ class AdminReviewController extends Controller
         ]);
     }
 
+    /** 指定レビューを物理削除して一覧へ戻る */
     public function destroy(int $id): RedirectResponse
     {
         $this->ensureAdmin();

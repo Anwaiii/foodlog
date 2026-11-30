@@ -10,6 +10,18 @@ use Illuminate\Http\Request;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Auth;
 
+/**
+ * レストラン（店舗）CRUD API コントローラ（/foodlog/api/restaurants.php）。
+ *
+ * 【権限ルール】
+ * - GET（一覧 index / 詳細 show）: 未ログイン含む全員が閲覧可能。
+ * - POST（追加 store / 更新 update）および DELETE（削除 destroy）:
+ *   管理者（member_type = 1）のみ許可（未認証 401 / 非管理者 403）。
+ *
+ * 【パフォーマンス最適化】
+ * - index() はトップ画面の「31回通信 → 1回通信」を実現するため、
+ *   レビュー検索用テキスト（review_search_text）を 1 クエリで集約して同時返却する。
+ */
 class RestaurantController extends Controller
 {
     private string $uploadDir;
@@ -20,6 +32,7 @@ class RestaurantController extends Controller
         $this->uploadDir = public_path('assets/images/');
     }
 
+    /** 管理者認可チェック。NG の場合は 401 または 403 の JsonResponse を返す */
     private function requireAdmin(): ?JsonResponse
     {
         if (!Auth::check()) {
@@ -31,6 +44,10 @@ class RestaurantController extends Controller
         return null;
     }
 
+    /**
+     * 全レストラン一覧を返却（SCR-01 トップ画面用）。
+     * 店舗基本情報＋レビュー件数・平均評価・最新レビュー日・自分のお気に入り状態・検索用テキストを含む。
+     */
     public function index(Request $request): JsonResponse
     {
         $userFavIds = Auth::check()
@@ -71,6 +88,7 @@ class RestaurantController extends Controller
         return response()->json($restaurants);
     }
 
+    /** 特定 1 店舗の詳細情報を返却（SCR-02 詳細画面用：1件のみ軽量取得） */
     public function show(int $id): JsonResponse
     {
         $restaurant = Restaurant::query()
@@ -95,6 +113,7 @@ class RestaurantController extends Controller
         return response()->json($data);
     }
 
+    /** レストラン新規登録（管理者専用・画像自動圧縮対応） */
     public function store(Request $request): JsonResponse
     {
         if ($err = $this->requireAdmin()) return $err;
@@ -124,6 +143,7 @@ class RestaurantController extends Controller
         return $this->show($restaurant->id);
     }
 
+    /** レストラン情報更新（管理者専用・画像未選択時は既存画像を維持） */
     public function update(Request $request, int $id): JsonResponse
     {
         if ($err = $this->requireAdmin()) return $err;
@@ -164,6 +184,7 @@ class RestaurantController extends Controller
         return $this->show($restaurant->id);
     }
 
+    /** レストラン削除（管理者専用・FK CASCADE で紐づくレビュー/お気に入りも削除） */
     public function destroy(int $id): JsonResponse
     {
         if ($err = $this->requireAdmin()) return $err;

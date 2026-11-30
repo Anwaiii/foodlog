@@ -8,6 +8,14 @@ use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\DB;
 
+/**
+ * 統計ダッシュボード専用 API コントローラ（GET /foodlog/api/stats.php）。
+ *
+ * 【パフォーマンス設計】
+ * 以前はフロント側で全30店舗×レビューAPIの31リクエストを投げて集計していたが、
+ * SQL の GROUP BY / AVG / COUNT でサーバー側一括集計することで、
+ * 1リクエスト・極小レスポンスサイズへ最適化している。
+ */
 class StatsController extends Controller
 {
     /**

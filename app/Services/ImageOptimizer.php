@@ -4,6 +4,18 @@ namespace App\Services;
 
 use Illuminate\Http\UploadedFile;
 
+/**
+ * アップロード画像の自動リサイズ・圧縮サービスクラス。
+ * RestaurantController（店舗写真）、ReviewController（レビュー写真）、
+ * MemberController（プロフィールアイコン）の3箇所から共通利用する。
+ *
+ * 【処理の特徴】
+ * 1. GD 拡張が無い環境やアニメ GIF は壊さずそのまま移動（安全フォールバック）。
+ * 2. スマホ撮影 JPEG の EXIF Orientation を自動補正して縦横の向きを正しく保つ。
+ * 3. squareCrop=true の場合は中央正方形クロップ（アバター用 320×320）、
+ *    false の場合は長辺 maxDimension（1200px）以内へ比率維持リサイズ。
+ * 4. PNG は透過情報を保持したまま圧縮、JPEG/WebP は JPEG 品質指定で軽量保存。
+ */
 class ImageOptimizer
 {
     /**

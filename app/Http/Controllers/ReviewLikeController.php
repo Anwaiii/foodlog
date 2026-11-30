@@ -7,8 +7,13 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
+/**
+ * レビュー「👍 役に立った」トグル API コントローラ（POST /foodlog/api/review-likes.php）。
+ * 1会員につき1レビュー1回まで押下可能（再押下で取り消し）とし、更新後の総件数を返す。
+ */
 class ReviewLikeController extends Controller
 {
+    /** 「役に立った」の ON/OFF を切り替え、最新状態と件数を JSON 返却（要ログイン） */
     public function toggle(Request $request): JsonResponse
     {
         if (!Auth::check()) {

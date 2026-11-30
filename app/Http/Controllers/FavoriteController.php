@@ -9,8 +9,13 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\View\View;
 
+/**
+ * お気に入り店舗コントローラ（SCR-14 一覧画面 ＆ POST /api/favorites.php トグル API）。
+ * ※UI 方針によりお気に入り総件数は画面表示せず、個人の登録/解除のみ扱う。
+ */
 class FavoriteController extends Controller
 {
+    /** SCR-14: ログイン中会員のお気に入り店舗一覧画面（登録新しい順） */
     public function index(): View
     {
         $memberId = Auth::id();
@@ -52,6 +57,7 @@ class FavoriteController extends Controller
         ]);
     }
 
+    /** お気に入りの登録／解除をトグルする JSON API（要ログイン） */
     public function toggle(Request $request): JsonResponse
     {
         if (!Auth::check()) {

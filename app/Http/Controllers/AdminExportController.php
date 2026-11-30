@@ -7,8 +7,14 @@ use App\Models\Review;
 use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
+/**
+ * 管理者専用：CSV エクスポートコントローラ。
+ * - Excel で開いた際の日本語文字化けを防ぐため、先頭に UTF-8 BOM（0xEF 0xBB 0xBF）を付与。
+ * - メモリ使用量を抑えるため streamDownload + chunk(200) で逐次書き出しを行う。
+ */
 class AdminExportController extends Controller
 {
+    /** 管理者認可ガード（非管理者は 403） */
     private function ensureAdmin(): void
     {
         if (!Auth::check() || !Auth::user()->isAdmin()) {
@@ -16,6 +22,7 @@ class AdminExportController extends Controller
         }
     }
 
+    /** 全レストラン一覧（レビュー件数・平均評価付き）を CSV ダウンロード */
     public function restaurantsCsv(): StreamedResponse
     {
         $this->ensureAdmin();
@@ -55,6 +62,7 @@ class AdminExportController extends Controller
         ]);
     }
 
+    /** 全レビュー一覧（店舗名・投稿者・役に立った件数付き）を CSV ダウンロード */
     public function reviewsCsv(): StreamedResponse
     {
         $this->ensureAdmin();
