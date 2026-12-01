@@ -1,262 +1,480 @@
 ================================================================================
-FoodLog システム構造 ＆ コードレビューガイド
+FoodLog ポートフォリオ理解 ＆ ソースコード読解ガイド
 ================================================================================
-作成日      : 2026-12-01
+最終更新    : 2026-12-01
 対象アプリ  : FoodLog（グルメレビュー＆レストラン記録アプリ）
 技術スタック: Laravel 10 (PHP 8.2/8.3) / MySQL 8.0 / Blade / Vanilla JS / CSS
 ローカルURL : http://localhost/foodlog/
 AWS本番URL  : https://13-211-141-153.sslip.io/foodlog/
-設計書      : docs/FoodLog_機能設計書.xlsx (v3.4)
-テスト仕様書: docs/FoodLog_test.xlsx (全74ケース)
+目標        : AIが作成したシステムの全体像を把握し、既存コードを読んで
+              処理内容を理解したうえで、自分で小さな修正ができるようになること。
 
 
 ================================================================================
-1. システム全体構造（アーキテクチャ）
+PART 1. 自分のポートフォリオのシステム構造を理解する
 ================================================================================
 
-FoodLog は「Laravel MVC（SSR画面）」と「軽量 JSON API（CSR画面）」の
-ハイブリッド構成を採用しています（Node.js ビルド不要）。
+--------------------------------------------------------------------------------
+1-1. ディレクトリ構成と各ファイルの役割
+--------------------------------------------------------------------------------
+FoodLog（C:\xampp\htdocs\foodlog）の中で、実際に私たちが触る主要フォルダは
+以下のとおりです（vendor/ や storage/ などの自動生成フォルダは普段触りません）。
 
-  [ブラウザ]（Blade HTML + Vanilla JS）
-       │
-       │  ※すべての画面・JSON API が web ミドルウェアを通過
-       │    StartSession → SetLocale(JP/EN) → VerifyCsrfToken
-       ▼
-  [Laravel 10]（routes/web.php）
-    ├─ SSR 画面系コントローラ
-    │    AuthController          : ログイン / ログアウト / 新規会員登録
-    │    PasswordResetController : パスワード再設定メール送信・更新
-    │    MemberController        : 会員確認 / 編集・アバター / PW変更 / 公開履歴
-    │    FavoriteController      : お気に入り一覧画面 (SCR-14)
-    │    AdminMemberController   : 管理者用・会員管理 (SCR-13)
-    │    AdminReviewController   : 管理者用・全レビュー監視 (SCR-15)
-    │    AdminExportController   : 管理者用・CSV エクスポート (UTF-8 BOM付)
-    │
-    ├─ CSR 骨格コントローラ
-    │    PageController          : ホーム / 詳細 / 統計の枠 HTML を返却
-    │
-    ├─ JSON API コントローラ（/foodlog/api/*）
-    │    RestaurantController    : 店舗 CRUD（GET=全員 / POST・DELETE=管理者）
-    │    ReviewController        : レビュー CRUD（投稿=会員 / 編集=本人 / 削除=本人or管理者）
-    │    FavoriteController      : お気に入り ON/OFF トグル
-    │    ReviewLikeController    : レビュー「役に立った」ON/OFF トグル
-    │    StatsController         : 統計ダッシュボード SQL 一括集計（1リクエスト）
-    │
-    └─ 共通サービス
-         ImageOptimizer          : PHP GD による画像自動リサイズ・圧縮・EXIF補正
-       │
-       ├──▶ [MySQL (foodlog)]
-       │      members / restaurants / reviews / favorites
-       │      review_likes / password_reset_tokens
-       ├──▶ [ローカルストレージ] public/assets/images/（店舗・レビュー・アバター画像）
-       └──▶ [Gmail SMTP] パスワード再設定メール送信
+foodlog/
+├─ routes/
+│   └─ web.php                  ★【入口】全URLと処理先Controllerの対応表
+│
+├─ app/
+│   ├─ Http/
+│   │   ├─ Kernel.php           ★ リクエスト共通処理（ミドルウェア）の実行順定義
+│   │   ├─ Middleware/
+│   │   │   ├─ SetLocale.php    ★ Sessionから言語(ja/en)を復元して適用
+│   │   │   ├─ Authenticate.php   未ログイン時のログイン画面リダイレクト
+│   │   │   └─ VerifyCsrfToken.php CSRFトークン検証（不正POSTを419拒否）
+│   │   └─ Controllers/         ★【司令塔】リクエスト受付・検証・DB操作・応答返却
+│   │       ├─ PageController.php         ホーム/詳細/統計の枠HTMLを返す
+│   │       ├─ AuthController.php         ログイン・ログアウト・新規会員登録
+│   │       ├─ PasswordResetController.php パスワード再設定メール送信・更新
+│   │       ├─ MemberController.php       会員確認・編集/アバター・PW変更・公開履歴
+│   │       ├─ RestaurantController.php   店舗CRUD API（一覧/詳細/追加/編集/削除）
+│   │       ├─ ReviewController.php       レビューCRUD API（一覧/投稿/編集/削除）
+│   │       ├─ FavoriteController.php     お気に入り一覧画面 ＆ トグルAPI
+│   │       ├─ ReviewLikeController.php   レビュー「役に立った」トグルAPI
+│   │       ├─ StatsController.php        統計ダッシュボード SQL一括集計API
+│   │       ├─ AdminMemberController.php  管理者：会員一覧・アカウント有効/停止
+│   │       ├─ AdminReviewController.php  管理者：全店舗レビュー監視・削除
+│   │       └─ AdminExportController.php  管理者：店舗/レビュー CSVダウンロード
+│   ├─ Models/                  ★【DB窓口】MySQLテーブルと1対1で対応するクラス
+│   │   ├─ Member.php             members テーブル（ログインユーザー主体）
+│   │   ├─ Restaurant.php         restaurants テーブル
+│   │   ├─ Review.php             reviews テーブル
+│   │   ├─ Favorite.php           favorites テーブル
+│   │   └─ ReviewLike.php         review_likes テーブル
+│   └─ Services/
+│       └─ ImageOptimizer.php   ★ 画像の自動リサイズ・圧縮・EXIF回転補正
+│
+├─ resources/views/             ★【画面(HTML)】Bladeテンプレート
+│   ├─ layouts/app.blade.php      全画面共通の外枠（CSS・テーマ・i18n・トースト）
+│   ├─ partials/header.blade.php  全画面共通ヘッダー（ナビ・言語/テーマ・メニュー）
+│   ├─ partials/footer.blade.php  全画面共通フッター（デモ免責文）
+│   ├─ home.blade.php             SCR-01 ホーム画面
+│   ├─ restaurant.blade.php       SCR-02 レストラン詳細画面
+│   ├─ stats.blade.php            SCR-03 統計ダッシュボード
+│   ├─ auth/*.blade.php           ログイン / 登録 / ログアウト / PW再設定
+│   ├─ member/*.blade.php         会員確認 / 編集 / PW変更 / 公開レビュー履歴
+│   ├─ favorites/index.blade.php  お気に入り一覧
+│   ├─ admin/*.blade.php          会員管理 / レビュー監視
+│   ├─ emails/password-reset.blade.php パスワード再設定HTMLメール本文
+│   └─ errors/404,403,500.blade.php    カスタムエラー画面
+│
+├─ public/                      ★ ブラウザから直接アクセスできる公開フォルダ
+│   ├─ index.php                  Laravel起動の本当の最初（フロントコントローラ）
+│   ├─ robots.txt                 検索エンジン巡回拒否設定（noindex対策）
+│   └─ assets/
+│       ├─ css/style.css          全画面共通スタイル（ダーク/ライト両対応）
+│       ├─ js/app.js              ホーム画面の検索・絞込・一覧描画・店舗追加
+│       ├─ js/restaurant.js       詳細画面の店舗表示・レビューCRUD・写真拡大
+│       ├─ js/stats.js            統計画面のグラフ・ランキング描画
+│       ├─ js/pagination.js       全画面共通ページネーションUI
+│       └─ images/                店舗写真・レビュー写真・アバター画像
+│
+├─ database/
+│   ├─ migrations/              ★ テーブル作成・カラム追加の設計履歴（SQLの代わり）
+│   └─ seeders/
+│       ├─ LocalSyncSeeder.php    local_snapshot.sql を一括復元するシーダー
+│       └─ local_snapshot.sql     ローカル最新データのSQLダンプ
+│
+├─ lang/en.json                 ★ JP→EN 翻訳辞書（249キー）
+├─ config/                      ★ Laravel設定（app.php=言語, auth.php=認証対象等）
+├─ docs/                        ★ 設計書(xlsx)・テスト仕様書(xlsx)・本ガイド(txt)
+├─ storage/logs/laravel.log     ★ エラー発生時に最初に確認するサーバーログ
+└─ .env                         ★ 環境ごとの秘密設定（DBパスワード・SMTP等、Git除外）
 
 
-【設計上の 4 つの重要ポイント】
-(1) すべての JSON API も web ミドルウェア経由
-    /foodlog/api/* を routes/web.php 内に配置しているため、Laravel Session 認証
-    （Auth::user()）と CSRF 保護（X-CSRF-TOKEN ヘッダ検証）が全更新系 API に適用されます。
+--------------------------------------------------------------------------------
+1-2. PHP（Laravel）の処理構造
+--------------------------------------------------------------------------------
+FoodLog は「MVC（Model - View - Controller）」＋「Service」「Middleware」で
+責務を分離しています。
 
-(2) N+1 HTTP リクエストの解消（31通信 → 1通信）
-    - トップ画面：RestaurantController::index が全店舗＋レビュー検索用テキスト
-                  （review_search_text）を 1 回のリクエストで返却。
-    - 詳細画面　：?id={id} で対象 1 店舗のみを軽量取得。
-    - 統計画面　：StatsController::index が SQL 集計でサマリー・月別・カテゴリ別・
-                  高評価 TOP5 を 1 回のリクエストで返却。
+  役割         | 担当フォルダ              | やること / やってはいけないこと
+  -------------+---------------------------+---------------------------------------
+  Route        | routes/web.php            | URLとHTTPメソッドを見てControllerへ振り分ける
+  Middleware   | app/Http/Middleware/      | 全画面共通の前処理（セッション・言語・CSRF・認証）
+  Controller   | app/Http/Controllers/     | 入力チェック(validate)・権限確認・Model呼び出し・応答
+  Service      | app/Services/             | 複数Controllerで使う共通ロジック（画像リサイズ等）
+  Model        | app/Models/               | DBテーブル操作(Eloquent)・リレーション・キャスト定義
+  View (Blade) | resources/views/          | 画面のHTMLを組み立てる（DB更新は書かない）
+  JS (Client)  | public/assets/js/         | 非同期通信(fetch)・絞り込み・モーダル・DOM描画
 
-(3) 完全 XSS 対策（HTML 文字列挿入の排除）
-    フロント JS（app.js / restaurant.js / stats.js / pagination.js）では
-    document.createElement と textContent のみで DOM を構築しています。
+【FoodLogの特徴：SSR と CSR の使い分け】
+- SSR（サーバー側でHTMLを完成させて返す画面）：
+  ログイン・新規登録・会員情報・お気に入り一覧・ユーザー履歴・管理者画面
+  → フォーム送信（POST）→ リダイレクト の王道Laravel構成。
+- CSR（先に骨格HTMLを返し、JSがJSON APIからデータ描画する画面）：
+  ホーム画面（SCR-01）・詳細画面（SCR-02）・統計画面（SCR-03）
+  → 検索・カテゴリ/エリア/予算帯フィルタ・並び替えを画面リロード無しで高速実行。
 
-(4) 単一画面での JP / EN 多言語対応（i18n）
-    画面を複製せず、SetLocale ミドルウェア ＋ lang/en.json（249キー）＋
-    Blade __('...') ＋ JS window.t() の組み合わせで全画面・全 JS を即時切替します。
+
+--------------------------------------------------------------------------------
+1-3. URLから画面が表示されるまでの流れ
+--------------------------------------------------------------------------------
+ブラウザに URL を入力してから画面が表示されるまで、裏側では次の順に動きます。
+
+【パターンA：通常の画面表示（SSR） 例：/foodlog/member】
+
+  ブラウザ（GET /foodlog/member）
+    ↓
+  Apache（.htaccess で全アクセスを public/index.php へ転送）
+    ↓
+  public/index.php（Laravel本体を起動）
+    ↓
+  app/Http/Kernel.php（web ミドルウェア群を順番に実行）
+    ├─ EncryptCookies（Cookie復号）
+    ├─ StartSession（セッション開始 → ログイン状態や言語を読み込む）
+    ├─ SetLocale（セッションの ja/en を App::setLocale() に適用）
+    ├─ VerifyCsrfToken（POST/DELETE時にCSRFトークンを検証）
+    └─ auth ミドルウェア（未ログインなら /foodlog/login へ強制リダイレクト）
+    ↓
+  routes/web.php（GET /member → MemberController@show にマッチ）
+    ↓
+  MemberController::show()（Auth::user() でログイン会員を取得）
+    ↓
+  resources/views/member/show.blade.php
+    └─ @extends('layouts.app') でヘッダー・フッター・CSSを合体してHTML生成
+    ↓
+  ブラウザに HTML を返却して表示完了！
+
+【パターンB：JS＋APIで描画する画面（CSR） 例：/foodlog/】
+
+  (1) まず GET /foodlog/ → PageController::home() → home.blade.php を返す
+      ※この時点では「読み込み中…」だけが表示される。
+  (2) 画面読み込み完了後、public/assets/js/app.js の init() が自動実行。
+  (3) app.js が fetch('/foodlog/api/restaurants.php') を 1 回だけ呼ぶ。
+  (4) routes/web.php → RestaurantController::index() → MySQL からデータ取得。
+  (5) JSON 配列が app.js に返り、renderGrid() が createElement + textContent で
+      レストランカード 10 枚とページネーションを描画して表示完了！
+
+
+--------------------------------------------------------------------------------
+1-4. DBのテーブル構成と関連性
+--------------------------------------------------------------------------------
+DB名：foodlog（MySQL 8.0 / 文字コード utf8mb4）
+全 6 テーブルで構成され、外部キー（FK）はすべて BIGINT UNSIGNED で統一しています。
+
+  [members]（会員）
+     id (PK)  ◀─────────────┬────────────────────┬────────────────────┐
+     member_code (UNIQUE)   │                    │                    │
+     name / name_kana       │                    │                    │
+     nickname / avatar      │                    │                    │
+     email (UNIQUE)         │                    │                    │
+     password (bcrypt)      │                    │                    │
+     member_type (1/2)      │                    │                    │
+     delete_flg (0/1)       │                    │                    │
+                            │                    │                    │
+  [restaurants]（店舗）     │                    │                    │
+     id (PK)  ◀──────┬──────┼─────────┐          │                    │
+     name            │      │         │          │                    │
+     category(30)    │      │         │          │                    │
+     area(50)        │      │         │          │                    │
+     price_range(30) │      │         │          │                    │
+     description     │      │         │          │                    │
+     address / image │      │         │          │                    │
+                     │      │         │          │                    │
+                     ▼      ▼         ▼          ▼                    ▼
+              [reviews]（レビュー）  [favorites]（お気に入り）  [review_likes]（役に立った）
+               id (PK)                id (PK)                    id (PK)
+               restaurant_id (FK)     restaurant_id (FK)         review_id (FK → reviews.id)
+               member_id (FK)         member_id (FK)             member_id (FK)
+               date                   UNIQUE(member,restaurant)  UNIQUE(member,review)
+               order_details
+               impression
+               rating (1-5)
+               image
+
+  [password_reset_tokens]（PW再設定トークン：60分有効・使用後削除）
+     email (PK) / token (bcryptハッシュ) / created_at
+
+【面接・レビューで説明できる DB 設計のポイント】
+1. members.id と members.member_code の役割分離
+   - 外部キー（reviews.member_id 等）はすべて数値主キー members.id を参照。
+   - 画面表示・ログイン用の会員コード（admin01, M000001）は members.member_code に分離。
+2. 正規化による一貫性
+   - reviews テーブルには nickname を保存せず member_id のみ保存。
+   - 表示時に Member モデルと結合するため、会員がニックネームやアバターを変えると
+     過去の全レビュー表示も自動的に最新情報へ切り替わる。
+3. 削除時の整合性
+   - 店舗削除時：ON DELETE CASCADE で配下の reviews / favorites も連動削除。
+   - 会員停止時：物理削除せず delete_flg=1 で論理停止（過去レビューは残しつつログイン不可）。
+
+
+--------------------------------------------------------------------------------
+1-5. ログイン・認証・権限管理
+--------------------------------------------------------------------------------
+【認証の仕組み】
+- config/auth.php で認証対象モデルを App\Models\Member::class に設定（Session 認証）。
+- AuthController::login() では「member_code または email が一致」かつ
+  「delete_flg = false（有効会員）」のレコードを検索し、Hash::check() で照合。
+- ログイン成功時に $request->session()->regenerate() を呼び、セッション固定攻撃を防止。
+
+【3 段階の権限区分】
+  操作                           | 未ログイン | 一般会員(type=2) | 管理者(type=1)
+  -------------------------------+------------+------------------+----------------
+  店舗一覧・詳細・統計・履歴閲覧 | ○         | ○               | ○
+  お気に入り・役に立った         | ×(誘導)   | ○               | ○
+  レビュー投稿                   | ×(401)    | ○               | ○
+  レビュー編集                   | ×(401)    | 自分のみ(403)    | 自分のみ(403)
+  レビュー削除                   | ×(401)    | 自分のみ(403)    | 全件可
+  店舗の追加・編集・削除         | ×(401)    | ×(403)          | ○
+  会員管理・レビュー監視・CSV出力| ×(Login)  | ×(403)          | ○
+
+【セキュリティの二重防御】
+- フロント側（Blade / window.AUTH）でボタンを非表示にするだけでなく、
+  必ずサーバー側 Controller でも Auth::check() / isAdmin() / 本人一致を再検証。
+- POST /login・/register は 10回/分、/forgot-password・/reset-password は 5回/分の
+  レート制限（throttle）を routes/web.php に設定。
+- 更新系 JS 通信（fetch）はすべて <meta name="csrf-token"> からトークンを読み取り、
+  X-CSRF-TOKEN ヘッダで送信（未付与時は Laravel が 419 Page Expired で拒否）。
+
+
+--------------------------------------------------------------------------------
+1-6. APIや外部サービスとの連携
+--------------------------------------------------------------------------------
+【内部 JSON API（すべて /foodlog/api/ 配下・web ミドルウェア経由）】
+- GET    /foodlog/api/restaurants.php          全店舗＋review_search_text 一括取得
+- GET    /foodlog/api/restaurants.php?id={id}  1店舗のみ詳細取得
+- POST   /foodlog/api/restaurants.php          店舗追加（?id={id} 付きで更新）【管理者】
+- DELETE /foodlog/api/restaurants.php?id={id}  店舗削除【管理者】
+- GET    /foodlog/api/reviews.php?restaurant_id={id}  店舗のレビュー一覧取得
+- POST   /foodlog/api/reviews.php              レビュー投稿（?id={id} 付きで編集）【会員】
+- DELETE /foodlog/api/reviews.php?id={id}      レビュー削除【本人/管理者】
+- POST   /foodlog/api/favorites.php            お気に入り ON/OFF トグル【会員】
+- POST   /foodlog/api/review-likes.php         役に立った ON/OFF トグル【会員】
+- GET    /foodlog/api/stats.php                統計ダッシュボード SQL一括集計
+
+【外部サービス・OSライブラリ連携】
+1. Gmail SMTP（パスワード再設定メール送信）
+   - PasswordResetController::sendResetLink() が Laravel の Mail::send() 経由で
+     smtp.gmail.com:587 (TLS) に接続し、任意のメールアドレス宛に再設定URLを送付。
+2. Google マップ（API キー不要の URL 連携）
+   - restaurant.js が住所文字列をエンコードし、
+     https://www.google.com/maps/search/?api=1&query={住所} を別タブで開く。
+3. PHP GD 拡張（画像自動最適化）
+   - app/Services/ImageOptimizer.php がアップロード画像を自動リサイズ＆圧縮
+     （店舗/レビュー写真＝最大1200px、アバター＝320×320正方形クロップ、EXIF回転補正）。
+     ※GD未導入環境でも落ちないようそのままファイル移動するフォールバック実装済み。
+
+
+--------------------------------------------------------------------------------
+1-7. .env などの環境設定
+--------------------------------------------------------------------------------
+.env は「環境ごとに変える設定やパスワード」を書くファイルで、Git には含めません
+（テンプレートは .env.example を参照）。
+
+  主要キー            | 役割・意味
+  --------------------+---------------------------------------------------------
+  APP_ENV             | local（開発） / production（AWS本番）
+  APP_DEBUG           | true（詳細エラー表示：開発のみ） / false（本番は必ずfalse）
+  APP_KEY             | Cookie・Session暗号化に使うアプリ固有の秘密鍵
+  APP_URL             | アプリの基準URL（http://localhost/foodlog 等）
+  DB_HOST / DB_PORT   | MySQL接続先（127.0.0.1 / 3306）
+  DB_DATABASE         | DB名（foodlog）
+  DB_USERNAME / PASS  | MySQLユーザー名・パスワード
+  SESSION_DRIVER      | file（storage/framework/sessions にセッション保存）
+  MAIL_HOST / PORT    | smtp.gmail.com / 587（TLS）
+  MAIL_USERNAME       | 送信用 Gmail アドレス
+  MAIL_PASSWORD       | Google アカウントの 16桁アプリパスワード
+
+【注意】.env や config/*.php を変更したのに反映されないときはキャッシュをクリアします：
+  php artisan config:clear
+  php artisan route:clear
+  php artisan view:clear
 
 
 ================================================================================
-2. データベース構造（全6テーブル）
+PART 2. ソースコードを読めるようにする（機能別トレース ＆ 実践ガイド）
 ================================================================================
 
-(1) members（会員情報）
-    - id          : BIGINT UNSIGNED PK (AUTO_INCREMENT) ← 他テーブルの外部キー参照先
-    - member_code : VARCHAR(50) UNIQUE                  ← ログイン用コード (admin01, M000001)
-    - name        : VARCHAR(100)                        ← 氏名
-    - name_kana   : VARCHAR(100)                        ← フリガナ
-    - password    : VARCHAR(255)                        ← bcrypt ハッシュ
-    - nickname    : VARCHAR(50)                         ← 公開表示名（変更時は全過去レビューへ自動反映）
-    - avatar      : VARCHAR(255) NULL                   ← アイコン画像パス（未設定時は頭文字丸アイコン）
-    - email       : VARCHAR(255) UNIQUE                 ← メールアドレス（ログイン・PWリセット送信先）
-    - member_type : TINYINT (1:管理者 / 2:一般会員)
-    - delete_flg  : TINYINT(1) (0:有効 / 1:停止)
-
-(2) restaurants（レストラン情報）
-    - id          : BIGINT UNSIGNED PK
-    - name        : VARCHAR(255)                        ← 店名（画面バリデーション50字）
-    - category    : VARCHAR(30) NULL                    ← カテゴリ (Japanese, Italian 等)
-    - area        : VARCHAR(50) NULL                    ← エリア (渋谷, 新宿, 銀座 等)
-    - price_range : VARCHAR(30) NULL                    ← 予算帯 (〜¥1,000 / ¥1,000〜¥3,000 / ¥3,000〜)
-    - description : TEXT NULL                           ← 紹介文（最大200字）
-    - address     : VARCHAR(100) NULL                   ← 住所（詳細画面から Google マップへ連携）
-    - image       : VARCHAR(255) NULL                   ← 店舗画像パス
-
-(3) reviews（レビュー投稿）
-    - id            : BIGINT UNSIGNED PK
-    - restaurant_id : BIGINT UNSIGNED FK → restaurants.id (ON DELETE CASCADE)
-    - member_id     : BIGINT UNSIGNED NULL FK → members.id (ON DELETE SET NULL)
-    - date          : DATE                              ← 訪問日（未来日禁止）
-    - order_details : TEXT                              ← 注文メニュー（最大200字）
-    - impression    : TEXT                              ← 感想（最大500字）
-    - rating        : TINYINT NULL                      ← 星評価（1〜5）
-    - image         : VARCHAR(255) NULL                 ← 投稿写真パス（任意・1枚）
-
-(4) favorites（お気に入り店舗）
-    - member_id + restaurant_id に複合 UNIQUE 制約（ON DELETE CASCADE）
-    ※仕様により店舗のお気に入り総件数は画面表示せず、個人の登録/解除のみ扱う。
-
-(5) review_likes（レビュー「👍 役に立った」）
-    - member_id + review_id に複合 UNIQUE 制約（ON DELETE CASCADE）
-
-(6) password_reset_tokens（パスワード再設定トークン）
-    - email (PK) / token (64文字ランダム文字列の bcrypt ハッシュ) / created_at (60分有効)
-
-※重要：reviews.member_id / favorites.member_id / review_likes.member_id はすべて
-  「members.id（数値PK）」を参照します。混同防止のためログイン用コードは
-  「members.member_code」へ改名済みです。
-
-
-================================================================================
-3. 画面一覧と権限マトリクス
-================================================================================
-
-  画面ID  | URL                          | 画面名                 | アクセス権限
-  --------+------------------------------+------------------------+------------------
-  SCR-01  | /foodlog/                    | ホーム（一覧・検索統合）| 全員（追加/削除は管理者）
-  SCR-02  | /foodlog/restaurant.php?id=  | レストラン詳細         | 全員（投稿=会員 / 店編集=管理者）
-  SCR-03  | /foodlog/stats.php           | 統計ダッシュボード     | 全員
-  SCR-05  | /foodlog/login               | ログイン               | 未ログイン
-  SCR-06  | /foodlog/member              | 会員情報確認           | ログイン必須
-  SCR-06b | /foodlog/member/edit         | 会員情報・アバター編集 | ログイン必須
-  SCR-07  | /foodlog/member/password     | パスワード変更         | ログイン必須
-  SCR-08  | /foodlog/logout              | ログアウト完了         | 全員
-  SCR-09  | /foodlog/forgot-password     | PW再設定メール送信     | 未ログイン
-  SCR-10  | /foodlog/reset-password/{tk} | PW再設定入力           | 未ログイン
-  SCR-11  | /foodlog/register            | 新規会員登録           | 未ログイン
-  SCR-12  | /foodlog/users/{id}          | ユーザーレビュー履歴   | 全員（PII非表示）
-  SCR-13  | /foodlog/admin/members       | 会員管理（管理者）     | 管理者のみ (非管理者は403)
-  SCR-14  | /foodlog/favorites           | お気に入り一覧         | ログイン必須
-  SCR-15  | /foodlog/admin/reviews       | レビュー監視（管理者） | 管理者のみ (非管理者は403)
-
-
-================================================================================
-4. コードレビューのおすすめ閲覧順（全 6 ステップ / 目安 55 分）
-================================================================================
-
-以下の順番でファイルを開くと、入口から末端まで流れが自然に理解できます。
+いきなり全ファイルを読むのではなく、「1つの機能を選んで、ブラウザから DB まで
+縦に 1 本たどる」のが最短でコードを読めるようになるコツです。
 
 --------------------------------------------------------------------------------
-[STEP 1] アプリの入口と共通基盤を掴む（目安 5 分）
+2-1. 代表 4 機能の処理フロー完全トレース
 --------------------------------------------------------------------------------
-  1. routes/web.php
-     → 全画面・全 API の URL 定義、レート制限（throttle）、auth 境界を確認
-  2. app/Http/Kernel.php
-  3. app/Http/Middleware/SetLocale.php
-     → Session から ja / en を復元し App::setLocale() する流れ
-  4. resources/views/layouts/app.blade.php
-     → 全画面共通枠、テーマ即時適用（FOUC防止）、window.t()、window.showToast()
-  5. resources/views/partials/header.blade.php
-  6. resources/views/partials/footer.blade.php
-     → ナビ、アバター表示、JP/EN 切替、ライト/ダーク切替、ハンバーガーメニュー
+
+■ トレース①：新規会員登録（フォーム送信・SSR の基本パターン）
+  [1] ブラウザ
+      resources/views/auth/register.blade.php のフォームに入力し「会員登録する」押下
+        → POST /foodlog/register（@csrf の隠しトークンも自動送信）
+        ↓
+  [2] URL・ルーティング
+      routes/web.php（40行目付近）
+        Route::post('/register', [AuthController::class, 'register'])
+             ->middleware('throttle:10,1');
+        ↓
+  [3] Controller
+      app/Http/Controllers/AuthController.php の register() メソッド
+        ↓
+  [4] バリデーション
+      $request->validate([...]) で必須・文字数・email形式・email重複(unique)・
+      パスワード8文字以上＆確認一致(confirmed)を検証。
+      ※NG なら自動で登録画面へ戻り $errors にエラーメッセージ表示。
+        ↓
+  [5] 会員コード自動採番 ＆ Model / SQL
+      Member::max('id') から連番を生成し M000001 形式の member_code を作成。
+      Member::create([...]) を実行（password は Member.php の cast で自動ハッシュ化）。
+        ↓
+  [6] MySQL
+      INSERT INTO members (member_code, name, name_kana, nickname, email, password, ...)
+        ↓
+  [7] 結果を返す
+      Auth::login($member) で自動ログイン → session()->regenerate() →
+      redirect('/foodlog/member')->with('status', '会員登録が完了しました！...')
+      → ブラウザに会員確認画面（SCR-06）が表示される。
+
+
+■ トレース②：トップ画面の店舗一覧表示（JS＋API・CSR の基本パターン）
+  [1] ブラウザ
+      http://localhost/foodlog/ へアクセス
+        ↓
+  [2] URL・ルーティング → Controller → Blade
+      routes/web.php → PageController::home() → resources/views/home.blade.php
+      ※このHTMLの中に <script src="/foodlog/assets/js/app.js"> が書かれている。
+        ↓
+  [3] フロント JS 起動
+      public/assets/js/app.js 末尾の init() → loadRestaurants()
+      → fetch('/foodlog/api/restaurants.php') を送信（1リクエストのみ！）
+        ↓
+  [4] API ルーティング → Controller
+      routes/web.php（api プレフィックス内）→ RestaurantController::index()
+        ↓
+  [5] Model / SQL → MySQL
+      ・Review テーブルから検索用テキスト（order_details + impression）を 1 クエリ取得
+      ・Restaurant::withCount(['reviews','favorites'])->withAvg(...)->get() で全店舗取得
+        ↓
+  [6] JSON 返却 → ブラウザ描画
+      response()->json($restaurants) が app.js に返る。
+      app.js の updateHeroStats() / buildCategoryChips() / buildAreaChips() /
+      renderFilteredGrid() が動き、5列×2行=10件のカード＆ページングを描画完了！
+
+
+■ トレース③：レビュー投稿（写真アップロード＋CSRF＋権限チェックのパターン）
+  [1] ブラウザ（詳細画面 SCR-02）
+      resources/views/restaurant.blade.php の投稿モーダルに入力し送信
+        ↓
+  [2] フロント JS
+      public/assets/js/restaurant.js の reviewForm submit イベント
+      → FormData に restaurant_id を追加
+      → headers に csrfHeaders()（X-CSRF-TOKEN）を付けて
+        fetch('/foodlog/api/reviews.php', { method: 'POST', body: formData })
+        ↓
+  [3] ミドルウェア → ルーティング → Controller
+      VerifyCsrfToken が X-CSRF-TOKEN を検証 → routes/web.php → ReviewController::store()
+        ↓
+  [4] 認証チェック ＆ バリデーション
+      Auth::check() が false なら HTTP 401 を返却。
+      $request->validate([...]) で「未来日禁止(before_or_equal:today)」「文字数」
+      「画像形式(jpeg/png/jpg/gif/webp)・10MB以内」を検証。
+        ↓
+  [5] 画像最適化サービス
+      写真がある場合、app/Services/ImageOptimizer::saveOptimized() が
+      長辺 1200px 以内へ縮小・圧縮して public/assets/images/review_*.jpg へ保存。
+        ↓
+  [6] Model / SQL → MySQL
+      Review::create(['member_id' => Auth::id(), ...]) で INSERT INTO reviews ...
+        ↓
+  [7] 結果を返す → 画面再描画
+      JSON を返却 → restaurant.js がモーダルを閉じ、window.showToast('レビューを投稿しました！')
+      を表示し、loadReviews() で最新一覧を再描画。
+
+
+■ トレース④：JP / EN 言語切替（Session＋ミドルウェア＋辞書のパターン）
+  [1] ブラウザ
+      ヘッダー（partials/header.blade.php）の「🌐 EN」をクリック
+      → GET /foodlog/locale/en
+        ↓
+  [2] ルーティング
+      routes/web.php の /locale/{lang} が $request->session()->put('locale', 'en') を保存し、
+      元の画面へリダイレクト。
+        ↓
+  [3] 次リクエストのミドルウェア
+      app/Http/Middleware/SetLocale.php が Session から 'en' を取り出し App::setLocale('en')。
+        ↓
+  [4] Blade ＆ JS の翻訳反映
+      ・Blade 側：__('登録店舗数') が lang/en.json を引いて "Restaurants" に変換。
+      ・JS 側　 ：layouts/app.blade.php が lang/en.json を window.I18N に埋め込み、
+                  app.js 等の t('すべて') が "All" に変換。
+
 
 --------------------------------------------------------------------------------
-[STEP 2] データベースとモデル設計を見る（目安 5 分）
+2-2. 迷ったときの「4つの基本質問」逆引きガイド
 --------------------------------------------------------------------------------
-  7. app/Models/Member.php
-     → TYPE_ADMIN / TYPE_GENERAL、password の hashed キャスト、アバター頭文字/色
-  8. app/Models/Restaurant.php
-  9. app/Models/Review.php
- 10. app/Models/Favorite.php
- 11. app/Models/ReviewLike.php
- 12. database/migrations/（特に 2026_11_22_000003 〜 000005）
- 13. database/seeders/LocalSyncSeeder.php
-     → ローカル ⇔ AWS 本番の DB スナップショット完全同期の仕組み
 
---------------------------------------------------------------------------------
-[STEP 3] 認証・会員管理・セキュリティを見る（目安 10 分）
---------------------------------------------------------------------------------
- 14. app/Http/Controllers/AuthController.php
-     → member_code / email 両対応ログイン、delete_flg チェック、セッション再生成、
-       新規会員登録時の M000001 形式自動採番
- 15. app/Http/Controllers/PasswordResetController.php
-     → 64文字トークン発行、bcrypt 保存、60分有効期限検証、SMTP 送信、使用後削除
- 16. app/Http/Controllers/MemberController.php
-     → プロフィール＆アバター編集（email 自分除外 UNIQUE）、PW変更、
-       公開レビュー履歴（/users/{id} で PII を渡さない設計）
+【Q1. 各ファイルが何を担当しているかすぐ知りたい】
+  ・画面の見た目・HTML構造を変えたい → resources/views/*.blade.php
+  ・色・余白・サイズ・レスポンシブ   → public/assets/css/style.css
+  ・クリック時の動き・検索・モーダル → public/assets/js/*.js
+  ・URL の追加・変更・レート制限     → routes/web.php
+  ・入力チェック・権限チェック・処理 → app/Http/Controllers/*Controller.php
+  ・DBテーブルのカラム・リレーション → app/Models/*.php & database/migrations/
+  ・英語訳の追加・修正               → lang/en.json
 
---------------------------------------------------------------------------------
-[STEP 4] メイン機能 API ＆ 画像最適化を見る（目安 15 分）
---------------------------------------------------------------------------------
- 17. app/Http/Controllers/PageController.php
- 18. app/Http/Controllers/RestaurantController.php
-     → 管理者認可 (401/403)、review_search_text 集約、エリア・予算帯 CRUD
- 19. app/Http/Controllers/ReviewController.php
-     → 投稿=ログイン必須 / 編集=本人のみ / 削除=本人or管理者 の二重検証
- 20. app/Http/Controllers/FavoriteController.php
- 21. app/Http/Controllers/ReviewLikeController.php
- 22. app/Http/Controllers/StatsController.php
-     → SQL 集計（GROUP BY / AVG / COUNT）による 1 リクエスト統計 API
- 23. app/Services/ImageOptimizer.php
-     → GD による最大 1200px リサイズ、アバター 320px 正方形クロップ、EXIF 回転補正
+【Q2. 処理が「どこから始まるか」の探し方】
+  1. まずブラウザのアドレスバー（または DevTools の Network タブ）で URL を確認。
+  2. routes/web.php を開いて、その URL を Ctrl+F で検索する。
+  3. 隣に書いてある [〇〇Controller::class, 'メソッド名'] を開く。
+  ※これだけで 100% スタート地点に辿り着けます！
 
---------------------------------------------------------------------------------
-[STEP 5] フロントエンド JS の描画・操作を見る（目安 15 分）
---------------------------------------------------------------------------------
- 24. public/assets/js/pagination.js
-     → 共通ページング UI（1頁常時表示・最大9番号ウィンドウ・数字限定 Enter ジャンプ）
- 25. public/assets/js/app.js
-     → 単一 API 読込、検索・カテゴリ・エリア・予算帯・評価・お気に入り・並び替え
- 26. public/assets/js/restaurant.js
-     → 1店舗取得、Google マップリンク、URLコピー、レビュー絞込/ソート、
-       写真ライトボックス拡大、投稿/編集モーダル、トースト通知
- 27. public/assets/js/stats.js
-     → 単一統計 API からのサマリー・月別チャート・カテゴリ分布・TOP5 描画
+【Q3. 「どこで DB にアクセスしているか」の探し方】
+  Controller の中で以下の書き方をしている場所がすべて DB アクセスです：
+  ・モデル名::query() / ::where(...) / ::find(...) / ::create(...) / ::count()
+    例）Member::where(...) / Restaurant::query() / Review::create(...)
+  ・$model->save() / $model->update(...) / $model->delete()
+  ・DB::table(...) / DB::select(...) / DB::statement(...)
+
+【Q4. エラーが発生したとき、どこを調べればよいか（症状別チェック表）】
+
+  症状・HTTPコード          | 原因の定番パターン                 | 最初に確認する場所
+  --------------------------+------------------------------------+-----------------------------------
+  画面が「読み込み中…」のまま| JS構文エラー or API が 500 エラー  | ブラウザ F12 → Console & Networkタブ
+  404 Not Found             | URL間違い / ルートキャッシュ古い   | routes/web.php / artisan route:list
+  403 Forbidden             | 非管理者で管理URLへアクセス /      | Controller の isAdmin() / 本人判定
+                            | 他人のレビューを編集しようとした   |
+  419 Page Expired          | CSRFトークン欠落 or セッション切れ | フォームの @csrf / JS の csrfHeaders()
+  422 Unprocessable Content | バリデーションエラー（入力不備）   | Controller の $request->validate()
+  500 Internal Server Error | PHPエラー / SQLエラー / テーブル不足| storage/logs/laravel.log の末尾30行
+  メールが届かない          | .env の SMTP 設定 or アプリPW誤り  | .env の MAIL_* / laravel.log
+  修正したのに画面が変わらない| ブラウザJSキャッシュ or Bladeキャッシュ| ?v=2026...更新 / artisan view:clear
+  AWS本番だけ500エラー      | 本番で migrate 未実行 / MySQL停止  | sudo php artisan migrate --force /
+                            |                                    | sudo systemctl status mysql
+
 
 --------------------------------------------------------------------------------
-[STEP 6] 管理者機能・多言語辞書・エラー画面を見る（目安 5 分）
+2-3. 自分で小さな修正をするための練習ステップ（おすすめ順）
 --------------------------------------------------------------------------------
- 28. app/Http/Controllers/AdminMemberController.php
-     → 会員一覧＆有効/停止トグル（自分自身の停止禁止ガード）
- 29. app/Http/Controllers/AdminReviewController.php
-     → 全店舗横断レビュー監視・検索・星数絞込・即時削除
- 30. app/Http/Controllers/AdminExportController.php
-     → UTF-8 BOM 付ストリーミング CSV ダウンロード（店舗・レビュー）
- 31. lang/en.json
-     → JP→EN 翻訳辞書（249キー）
- 32. resources/views/errors/404.blade.php / 403.blade.php / 500.blade.php
-     → DB 非依存・ライト/ダーク・JP/EN 対応のカスタムエラー画面
+コードを読み終えたら、以下の簡単な変更を自分で試すと一気に理解が定着します。
 
+  [Lv.1] 画面の文字・色を変えてみる（View / CSS / i18n）
+    例1) トップ画面のキャッチコピーを resources/views/home.blade.php で変えてみる
+         → 英語表示も合わせるなら lang/en.json の該当キーも一緒に変更。
+    例2) テーマのアクセントカラーを public/assets/css/style.css の :root (--accent) で変える。
 
-================================================================================
-5. レビュー時のチェック観点（セキュリティ・品質）
-================================================================================
+  [Lv.2] バリデーションや選択肢を増やしてみる（Blade + Controller）
+    例3) 予算帯の選択肢に「¥5,000〜」を追加してみる：
+         ① resources/views/home.blade.php（フィルタチップ＆追加モーダル）
+         ② resources/views/restaurant.blade.php（編集モーダル）
+    例4) レビュー感想の最大文字数を 500 → 600 に変えてみる：
+         ① resources/views/restaurant.blade.php（maxlength="600" とカウンター表示）
+         ② app/Http/Controllers/ReviewController.php（'impression' => '...max:600'）
 
-[ ] 認可の二重チェック
-    フロントのボタン非表示だけでなく、サーバー側コントローラでも
-    Auth::check() / isAdmin() / $review->member_id === Auth::id() を検証しているか。
+  [Lv.3] DB〜API〜画面まで一気通貫で項目を足してみる（Migration → Model → Controller → JS）
+    例5) 店舗に「電話番号（phone）」を追加する流れを頭の中でシミュレーション：
+         ① php artisan make:migration で restaurants に phone カラム追加
+         ② app/Models/Restaurant.php の $fillable に 'phone' 追加
+         ③ app/Http/Controllers/RestaurantController.php の validate と保存項目へ追加
+         ④ home.blade.php / restaurant.blade.php のモーダルに入力欄追加
+         ⑤ public/assets/js/restaurant.js の renderRestaurantInfo() に表示追加
 
-[ ] CSRF / XSS / SQL インジェクション対策
-    - 更新系 fetch すべてに X-CSRF-TOKEN ヘッダが付与されているか。
-    - JS の DOM 描画が createElement + textContent のみか。
-    - DB クエリが Eloquent / パラメータバインド経由で安全か。
-
-[ ] プライバシー・個人情報（PII）の境界
-    公開画面（/users/{id}）や公開 API（/api/reviews.php）のレスポンスに
-    email / name / name_kana / member_code / password が一切含まれていないか。
-
-[ ] レート制限・セッション安全性
-    ログイン・新規登録（10回/分）とパスワードリセット（5回/分）に
-    throttle が効いているか。ログイン時に session()->regenerate() されているか。
-
-[ ] 外部キーと削除時の整合性
-    店舗削除時の CASCADE、会員停止時（delete_flg=1）のログイン拒否および
-    公開プロフィール非表示が意図通りか。
+※この Lv.1 → Lv.2 → Lv.3 の流れを説明できれば、エンジニア面接でも
+ 「自分で設計・実装・デバッグまで理解しているポートフォリオ」として自信を持って話せます！
 ================================================================================
